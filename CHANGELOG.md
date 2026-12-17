@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+Compared with 0.2.0.
+
+### Added
+- Cancel response (PORT-014): `PaymentCancellation::get_trigger`; `PaymentCancellationStatus` is now the same type as the lookup's `PaymentCancellationState` (see Breaking). `CancelPaymentBody::current_cancellable_amount` documents the duplicate partial cancel guard with an example; mock tests cover a stale `currentCancellableAmount` (409 `CancellableAmountConsistencyBrokenError`), same-key retries and non-success statuses. All documented cancel errors were already mapped to `CancelError`; none added.
+
+### Breaking
+- `features::cancel::dto::PaymentCancellationStatus` is now `#[non_exhaustive]` with an `Unknown` case (an undocumented status used to fail parsing right after a cancel went through). Add a `_` arm when matching.
+
 ## 0.2.0 (unreleased)
 
 Compared with 0.1.0.
