@@ -1,5 +1,9 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer};
+use serde_json::Value;
+
+use super::method::{EasyPayProvider, PaymentMethod};
+use crate::features::receipt::dto::response::SelectedChannel;
 
 /// 결제 건 상태 (`docs/rest-v2/payment/payment.md` 의 `Payment` `status`, `PaymentStatus`).
 ///
@@ -65,6 +69,19 @@ pub struct PaymentDetailData {
 
     customer: Customer,
 
+    /// 결제수단. 모르는 `type` 이면 `Unknown`, 없으면 `None`.
+    #[serde(default, deserialize_with = "lenient_method")]
+    method: Option<PaymentMethod>,
+    /// 결제 채널. 읽을 수 없는 형태면 `None`.
+    #[serde(default, deserialize_with = "lenient")]
+    channel: Option<SelectedChannel>,
+    #[serde(default)]
+    paid_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    custom_data: Option<String>,
+    #[serde(default, deserialize_with = "lenient_cancellations")]
+    cancellations: Vec<PaymentCancellationInfo>,
+
     #[serde(default)]
     receipt_url: Option<String>,
     #[serde(default)]
@@ -81,6 +98,39 @@ impl PaymentDetailData {
     }
     pub fn get_status(&self) -> &PaymentStatus {
         &self.status
+    }
+    pub fn get_method(&self) -> Option<&PaymentMethod> {
+        self.method.as_ref()
+    }
+    /// 간편결제일 때 결제사.
+    pub fn get_easy_pay_provider(&self) -> Option<&EasyPayProvider> {
+        self.method
+            .as_ref()
+            .and_then(PaymentMethod::easy_pay_provider)
+    }
+    pub fn get_channel(&self) -> Option<&SelectedChannel> {
+        self.channel.as_ref()
+    }
+    pub fn get_paid_at(&self) -> Option<DateTime<Utc>> {
+        self.paid_at
+    }
+    pub fn get_custom_data(&self) -> Option<&str> {
+        self.custom_data.as_deref()
+    }
+    pub fn get_cancellations(&self) -> &[PaymentCancellationInfo] {
+        &self.cancellations
+    }
+    /// 총 취소 금액 (`amount.cancelled`). 없으면 0.
+    pub fn get_cancelled_amount(&self) -> i64 {
+        self.amount.cancelled
+    }
+    /// 총 취소 금액 중 면세액 (`amount.cancelledTaxFree`). 없으면 0.
+    pub fn get_cancelled_tax_free_amount(&self) -> i64 {
+        self.amount.cancelled_tax_free
+    }
+    /// 취소되지 않고 남은 결제 금액 (`paid - cancelled`).
+    pub fn get_remaining_amount(&self) -> i64 {
+        self.amount.paid - self.amount.cancelled
     }
     pub fn get_total_amount(&self) -> i64 {
         self.amount.total
@@ -136,6 +186,12 @@ pub struct PaymentAmount {
     pub supply: i64,
     pub discount: i64,
     pub paid: i64,
+    /// 총 취소 금액. 없으면 0.
+    #[serde(default)]
+    pub cancelled: i64,
+    /// 총 취소 금액 중 면세액. 없으면 0.
+    #[serde(default)]
+    pub cancelled_tax_free: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -146,11 +202,79 @@ pub struct Customer {
     email: Option<String>,
 }
 
+/// 결제 건에 담긴 취소 내역의 상태. 문서에 없는 값은 `Unknown` 이며 취소 성공으로 취급하지 않는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[non_exhaustive]
+pub enum PaymentCancellationState {
+    Failed,
+    Requested,
+    Succeeded,
+    #[serde(other)]
+    Unknown,
+}
+
+/// 결제 조회 응답의 취소 내역 (`PaymentCancellation`).
+///
+/// 취소 API 응답용 `cancel::dto::PaymentCancellation` 과 달리 모르는 상태도 받아 낸다.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaymentCancellationInfo {
+    pub id: String,
+    pub status: PaymentCancellationState,
+    pub pg_cancellation_id: Option<String>,
+    pub total_amount: i64,
+    pub tax_free_amount: i64,
+    pub vat_amount: i64,
+    pub easy_pay_discount_amount: Option<i64>,
+    pub reason: String,
+    pub cancelled_at: Option<DateTime<Utc>>,
+    pub requested_at: DateTime<Utc>,
+    pub receipt_url: Option<String>,
+}
+
+impl PaymentCancellationInfo {
+    pub fn is_succeeded(&self) -> bool {
+        self.status == PaymentCancellationState::Succeeded
+    }
+}
+
+/// 선택 필드를 읽을 수 없으면 `None` (조회 응답 전체를 버리지 않는다).
+fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: for<'a> Deserialize<'a>,
+{
+    let raw = Option::<Value>::deserialize(deserializer)?;
+    Ok(raw.and_then(|v| serde_json::from_value(v).ok()))
+}
+
+/// 결제수단이 있는데 읽을 수 없으면 `Unknown`.
+fn lenient_method<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<PaymentMethod>, D::Error> {
+    let raw = Option::<Value>::deserialize(deserializer)?;
+    Ok(raw.map(|v| serde_json::from_value(v).unwrap_or(PaymentMethod::Unknown)))
+}
+
+/// 취소 내역 중 읽을 수 없는 항목은 건너뛴다.
+fn lenient_cancellations<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<PaymentCancellationInfo>, D::Error> {
+    let raw = Option::<Vec<Value>>::deserialize(deserializer)?;
+    Ok(raw
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|v| serde_json::from_value(v).ok())
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::features::payment::dto::method::EasyPayMethod;
 
     fn base() -> Value {
         json!({
@@ -233,6 +357,126 @@ mod tests {
             let data = r.get_data().expect(status);
             assert!(!data.check_status(), "{status}");
         }
+    }
+
+    fn paid_with(extra: Value) -> PaymentDetailData {
+        let mut v = base();
+        for (k, val) in extra.as_object().unwrap() {
+            v[k] = val.clone();
+        }
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn easy_pay_method_provider_and_inner_method_are_read() {
+        let d = paid_with(json!({"method": {
+            "type": "PaymentMethodEasyPay",
+            "provider": "KAKAOPAY",
+            "easyPayMethod": {"type": "PaymentMethodCard", "card": {"issuer": "X", "number": "1234****"}, "approvalNumber": "99"}
+        }}));
+        assert_eq!(d.get_easy_pay_provider(), Some(&EasyPayProvider::Kakaopay));
+        let Some(PaymentMethod::EasyPay(e)) = d.get_method() else {
+            panic!("not easy pay")
+        };
+        let Some(EasyPayMethod::Card(c)) = &e.easy_pay_method else {
+            panic!("not card")
+        };
+        assert_eq!(c.approval_number.as_deref(), Some("99"));
+    }
+
+    #[test]
+    fn unknown_easy_pay_provider_and_inner_method_do_not_break_parsing() {
+        let d = paid_with(json!({"method": {
+            "type": "PaymentMethodEasyPay", "provider": "NEWPAY",
+            "easyPayMethod": {"type": "PaymentMethodFuture"}
+        }}));
+        assert_eq!(
+            d.get_easy_pay_provider(),
+            Some(&EasyPayProvider::Unknown("NEWPAY".into()))
+        );
+    }
+
+    #[test]
+    fn card_and_virtual_account_methods_are_read() {
+        let d = paid_with(
+            json!({"method": {"type": "PaymentMethodCard", "card": {"brand": "LOCAL"}, "pointUsed": false}}),
+        );
+        assert!(
+            matches!(d.get_method(), Some(PaymentMethod::Card(c)) if c.point_used == Some(false))
+        );
+        assert_eq!(d.get_easy_pay_provider(), None);
+
+        let d = paid_with(json!({"method": {
+            "type": "PaymentMethodVirtualAccount", "bank": "KDB", "accountNumber": "000",
+            "expiredAt": "2024-02-01T00:00:00Z"
+        }}));
+        let Some(PaymentMethod::VirtualAccount(v)) = d.get_method() else {
+            panic!("not virtual account")
+        };
+        assert_eq!(v.account_number.as_deref(), Some("000"));
+        assert!(v.expired_at.is_some());
+    }
+
+    #[test]
+    fn unknown_or_malformed_method_becomes_unknown() {
+        for m in [json!({"type": "PaymentMethodFuture"}), json!({"foo": 1})] {
+            let d = paid_with(json!({"method": m}));
+            assert!(matches!(d.get_method(), Some(PaymentMethod::Unknown)));
+        }
+    }
+
+    #[test]
+    fn existing_response_without_new_fields_still_parses() {
+        let d: PaymentDetailData = serde_json::from_value(base()).unwrap();
+        assert!(d.get_method().is_none());
+        assert!(d.get_channel().is_none());
+        assert!(d.get_paid_at().is_none());
+        assert!(d.get_custom_data().is_none());
+        assert!(d.get_cancellations().is_empty());
+        assert_eq!(d.get_cancelled_amount(), 0);
+        assert_eq!(d.get_remaining_amount(), 1000);
+    }
+
+    #[test]
+    fn channel_paid_at_and_custom_data_are_read() {
+        let d = paid_with(json!({
+            "channel": {"type": "TEST", "pgProvider": "NEW_PG", "pgMerchantId": "mid"},
+            "paidAt": "2024-01-02T03:04:05Z",
+            "customData": "{\"k\":1}"
+        }));
+        let ch = d.get_channel().unwrap();
+        assert!(!ch.is_live());
+        assert_eq!(
+            d.get_paid_at().unwrap().to_rfc3339(),
+            "2024-01-02T03:04:05+00:00"
+        );
+        assert_eq!(d.get_custom_data(), Some("{\"k\":1}"));
+    }
+
+    #[test]
+    fn cancellations_and_cancelled_amounts_are_read() {
+        let mut v = base();
+        v["status"] = json!("PARTIAL_CANCELLED");
+        v["amount"]["cancelled"] = json!(300);
+        v["amount"]["cancelledTaxFree"] = json!(0);
+        v["cancellations"] = json!([
+            {"status": "SUCCEEDED", "id": "c1", "totalAmount": 300, "taxFreeAmount": 0, "vatAmount": 27,
+             "reason": "r", "requestedAt": "2024-01-02T00:00:00Z", "cancelledAt": "2024-01-02T00:00:01Z",
+             "trigger": "API"},
+            {"status": "REQUESTED", "id": "c2", "totalAmount": 100, "taxFreeAmount": 0, "vatAmount": 9,
+             "reason": "r", "requestedAt": "2024-01-03T00:00:00Z"},
+            {"status": "BRAND_NEW", "id": "c3", "totalAmount": 1, "taxFreeAmount": 0, "vatAmount": 0,
+             "reason": "r", "requestedAt": "2024-01-03T00:00:00Z"}
+        ]);
+        let d: PaymentDetailData = serde_json::from_value(v).unwrap();
+        assert_eq!(d.get_cancelled_amount(), 300);
+        assert_eq!(d.get_remaining_amount(), 700);
+        let c = d.get_cancellations();
+        assert_eq!(c.len(), 3);
+        assert!(c[0].is_succeeded());
+        assert!(!c[1].is_succeeded());
+        assert_eq!(c[2].status, PaymentCancellationState::Unknown);
+        assert!(!c[2].is_succeeded());
     }
 
     #[test]
