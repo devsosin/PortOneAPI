@@ -1,7 +1,7 @@
 //! Crate-level error type.
 //!
 //! [`Error`] is what every public call returns. Features whose failures need more detail
-//! (`cancel`, `receipt`, `b2b`, `webhook`) define their own error enum next to the feature and convert it
+//! (`cancel`, `payment` pre-register, `receipt`, `b2b`, `webhook`) define their own error enum next to the feature and convert it
 //! into [`Error`] with `From`.
 
 use reqwest::StatusCode;
@@ -9,7 +9,8 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use crate::features::{
-    b2b::B2bError, cancel::CancelError, receipt::ReceiptError, webhook::WebhookError,
+    b2b::B2bError, cancel::CancelError, payment::PreRegisterPaymentError, receipt::ReceiptError,
+    webhook::WebhookError,
 };
 
 /// Result alias used by every request method.
@@ -37,6 +38,9 @@ pub enum Error {
 
     #[error("Cancel error: {0}")]
     Cancel(#[from] CancelError),
+
+    #[error("Pre-register payment error: {0}")]
+    PreRegisterPayment(#[from] PreRegisterPaymentError),
 
     #[error("Cash receipt error: {0}")]
     Receipt(#[from] ReceiptError),
