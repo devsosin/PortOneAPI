@@ -25,7 +25,10 @@ use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
 pub use errors::WebhookError;
-pub use event::{TaxInvoiceEvent, TaxInvoiceEventData, TaxInvoiceEventType};
+pub use event::{
+    PaymentEvent, PaymentEventData, PaymentEventType, TaxInvoiceEvent, TaxInvoiceEventData,
+    TaxInvoiceEventType,
+};
 pub use types::{VerifiedWebhook, WebhookHeaders};
 
 pub const HEADER_ID: &str = "webhook-id";
@@ -113,6 +116,33 @@ impl WebhookVerifier {
     ) -> Result<(VerifiedWebhook, TaxInvoiceEvent), WebhookError> {
         let verified = self.verify_at(body, headers, tolerance, now)?;
         Ok((verified, TaxInvoiceEvent::parse(body)?))
+    }
+
+    /// Verifies the signature (default 5 minute tolerance, current time), then parses the body as a
+    /// payment webhook (`Transaction.*`, `BillingKey.*`). The body is only parsed after the
+    /// signature matched.
+    ///
+    /// Unknown `type` values parse as [`PaymentEventType::Unknown`] and must be ignored (never
+    /// treated as success). Use `VerifiedWebhook::id` to drop duplicate deliveries, and look the
+    /// payment up through the API before acting on the event.
+    pub fn verify_and_parse_payment(
+        &self,
+        body: &[u8],
+        headers: &WebhookHeaders<'_>,
+    ) -> Result<(VerifiedWebhook, PaymentEvent), WebhookError> {
+        self.verify_and_parse_payment_at(body, headers, DEFAULT_TOLERANCE, Utc::now())
+    }
+
+    /// Like [`Self::verify_and_parse_payment`] with an explicit tolerance and `now`.
+    pub fn verify_and_parse_payment_at(
+        &self,
+        body: &[u8],
+        headers: &WebhookHeaders<'_>,
+        tolerance: Duration,
+        now: DateTime<Utc>,
+    ) -> Result<(VerifiedWebhook, PaymentEvent), WebhookError> {
+        let verified = self.verify_at(body, headers, tolerance, now)?;
+        Ok((verified, PaymentEvent::parse(body)?))
     }
 
     /// Verifies against an explicit `now`. Timestamps older than `now - tolerance` or
@@ -272,6 +302,50 @@ mod tests {
         assert_eq!(
             verify_event(EVENT, SIG).unwrap_err(),
             WebhookError::SignatureMismatch
+        );
+    }
+
+    const PAY_EVENT: &[u8] = br#"{"type":"Transaction.Paid","timestamp":"2021-02-25T14:22:10Z","data":{"storeId":"s","paymentId":"p","transactionId":"t"}}"#;
+
+    fn verify_payment(
+        body: &[u8],
+        sig: &str,
+    ) -> Result<(VerifiedWebhook, PaymentEvent), WebhookError> {
+        WebhookVerifier::new(SECRET)
+            .unwrap()
+            .verify_and_parse_payment_at(body, &headers(sig), DEFAULT_TOLERANCE, now())
+    }
+
+    #[test]
+    fn payment_event_is_parsed_after_verification() {
+        let sig = sign(&STANDARD.decode(&SECRET[6..]).unwrap(), ID, TS, PAY_EVENT);
+        let (verified, event) = verify_payment(PAY_EVENT, &sig).unwrap();
+        assert_eq!(verified.id, ID);
+        assert_eq!(event.event_type, PaymentEventType::Paid);
+        assert_eq!(event.data.payment_id.as_deref(), Some("p"));
+    }
+
+    #[test]
+    fn payment_event_with_bad_signature_is_not_parsed() {
+        // A malformed body with a bad signature reports the signature, not the payload.
+        assert_eq!(
+            verify_payment(PAY_EVENT, SIG).unwrap_err(),
+            WebhookError::SignatureMismatch
+        );
+        assert_eq!(
+            verify_payment(b"not json", SIG).unwrap_err(),
+            WebhookError::SignatureMismatch
+        );
+    }
+
+    #[test]
+    fn signed_unknown_payment_type_is_unknown() {
+        let body = br#"{"type":"Transaction.Brand","timestamp":"2021-02-25T14:22:10Z","data":{}}"#;
+        let sig = sign(&STANDARD.decode(&SECRET[6..]).unwrap(), ID, TS, body);
+        let (_, event) = verify_payment(body, &sig).unwrap();
+        assert_eq!(
+            event.event_type,
+            PaymentEventType::Unknown("Transaction.Brand".into())
         );
     }
 
