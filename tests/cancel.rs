@@ -137,6 +137,61 @@ async fn partial_cancel_builds_request_and_parses_response() {
     assert_eq!(c.get_total_amount(), 3000);
     assert_eq!(c.get_vat_amount(), 273);
     assert_eq!(c.get_receipt_url(), Some("https://example.com/r"));
+    assert_eq!(c.get_trigger(), Some("API"));
+}
+
+#[tokio::test]
+async fn unknown_or_requested_status_is_not_success() {
+    for (raw, want) in [
+        ("REQUESTED", PaymentCancellationStatus::Requested),
+        ("BRAND_NEW", PaymentCancellationStatus::Unknown),
+    ] {
+        let body = SUCCESS.replace("SUCCEEDED", raw);
+        let (r, _) = cancel_with("200 OK", &body, None).await;
+        let c = r.unwrap().get_data().unwrap().into_cancellation();
+        assert_eq!(c.get_status(), want);
+        assert!(!c.is_succeeded(), "{raw}");
+    }
+}
+
+#[tokio::test]
+async fn current_cancellable_amount_mismatch_is_consistency_error() {
+    let (url, handle) = mock_server(
+        "409 Conflict",
+        r#"{"type":"CancellableAmountConsistencyBrokenError","message":"m"}"#,
+    )
+    .await;
+    let api = PortOneAPI::new().authed_api("secret").with_base_url(&url);
+    // 같은 부분 취소를 이미 처리한 뒤 오래된 잔액(9000)으로 다시 요청한 상황
+    let body = CancelPaymentBody::new("test")
+        .amount(3000)
+        .current_cancellable_amount(9000);
+    let err = api
+        .cancel_payment("pay-1", &body, Some(KEY))
+        .await
+        .unwrap_err();
+    let raw = handle.await.unwrap();
+    assert!(raw.contains(r#""currentCancellableAmount":9000"#), "{raw}");
+    assert!(matches!(
+        err,
+        Error::Cancel(CancelError::CancellableAmountConsistencyBrokenError)
+    ));
+}
+
+#[tokio::test]
+async fn retry_with_same_key_sends_identical_request() {
+    let (first, a) = cancel_with("200 OK", SUCCESS, Some(KEY)).await;
+    let (second, b) = cancel_with("200 OK", SUCCESS, Some(KEY)).await;
+    assert!(first.is_ok() && second.is_ok());
+    let (a, b) = (a.to_lowercase(), b.to_lowercase());
+    let key_line = |raw: &str| {
+        raw.lines()
+            .find(|l| l.starts_with("idempotency-key:"))
+            .map(str::to_owned)
+    };
+    assert!(key_line(&a).is_some());
+    assert_eq!(key_line(&a), key_line(&b));
+    assert_eq!(a.split("\r\n\r\n").nth(1), b.split("\r\n\r\n").nth(1));
 }
 
 #[tokio::test]

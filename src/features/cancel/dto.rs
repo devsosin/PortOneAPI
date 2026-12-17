@@ -1,6 +1,12 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+/// 결제 취소 내역의 상태 (`FAILED` / `REQUESTED` / `SUCCEEDED`).
+///
+/// 조회 응답과 같은 타입이다. 문서에 없는 값은 `Unknown` 이며 취소 성공으로 취급하지 않는다.
+/// `Requested` 는 비동기 취소가 접수만 된 상태이므로 완료로 보지 말고 결제를 다시 조회한다.
+pub use crate::features::payment::dto::response::PaymentCancellationState as PaymentCancellationStatus;
+
 /// 취소 요청 주체.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -111,6 +117,19 @@ impl CancelPaymentBody {
     }
 
     /// 요청 이전의 취소 가능 잔액. 서버의 잔액과 일치할 때만 취소가 진행된다.
+    ///
+    /// 부분 취소를 중복 요청하지 않으려면 조회한 `cancellable_amount`(= 결제 금액 − 취소된 금액)를
+    /// 함께 보낸다. 같은 요청이 이미 처리됐다면 잔액이 달라져 `CancelError::CancellableAmountConsistencyBrokenError`
+    /// 로 거절된다. 네트워크 오류 재시도에는 같은 `Idempotency-Key` 를 쓴다.
+    ///
+    /// ```
+    /// use portone::features::cancel::dto::CancelPaymentBody;
+    ///
+    /// // 잔액 9,000원인 결제에서 3,000원만 부분 취소
+    /// let body = CancelPaymentBody::new("고객 요청")
+    ///     .amount(3000)
+    ///     .current_cancellable_amount(9000);
+    /// ```
     pub fn current_cancellable_amount(mut self, amount: i64) -> Self {
         self.current_cancellable_amount = Some(amount);
         self
@@ -133,15 +152,6 @@ impl CancelPaymentBody {
     }
 }
 
-/// 결제 취소 내역의 상태.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum PaymentCancellationStatus {
-    Failed,
-    Requested,
-    Succeeded,
-}
-
 /// 결제 취소 내역. 상태(`status`)별 스키마의 공통 필드를 담는다.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -157,6 +167,7 @@ pub struct PaymentCancellation {
     cancelled_at: Option<DateTime<Utc>>,
     requested_at: DateTime<Utc>,
     receipt_url: Option<String>,
+    trigger: Option<String>,
 }
 
 impl PaymentCancellation {
@@ -196,6 +207,10 @@ impl PaymentCancellation {
     /// 취소 영수증 URL (취소 완료 상태에서만 존재할 수 있다).
     pub fn get_receipt_url(&self) -> Option<&str> {
         self.receipt_url.as_deref()
+    }
+    /// 취소 요청 경로 (`CONSOLE`, `API`, `PORTONE_ADMIN`, `CHARGEBACK`). 값은 그대로 전달한다.
+    pub fn get_trigger(&self) -> Option<&str> {
+        self.trigger.as_deref()
     }
 }
 
