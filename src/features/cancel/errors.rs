@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use crate::errors::{Error, PortOneError};
+use crate::errors::{Error, PortOneError, type_key};
 
 /// Rejections that only the cancel endpoint returns.
 #[derive(Debug, Error)]
@@ -40,27 +40,26 @@ pub enum CancelError {
 impl CancelError {
     /// Maps the `type` of an error response; `None` for types the cancel endpoint does not define.
     pub fn from_type(kind: &str) -> Option<Self> {
-        Some(match kind {
-            "PaymentNotPaidError" => Self::PaymentNotPaidError,
-            "PaymentAlreadyCancelledError" => Self::PaymentAlreadyCancelledError,
-            "CancellableAmountConsistencyBrokenError" => {
-                Self::CancellableAmountConsistencyBrokenError
-            }
-            "CancelAmountExceedsCancellableAmountError" => {
+        // Arms are `type_key` forms: the API sends `PAYMENT_NOT_FOUND`, the docs name it `PaymentNotFoundError`.
+        Some(match type_key(kind).as_str() {
+            "PAYMENTNOTPAID" => Self::PaymentNotPaidError,
+            "PAYMENTALREADYCANCELLED" => Self::PaymentAlreadyCancelledError,
+            "CANCELLABLEAMOUNTCONSISTENCYBROKEN" => Self::CancellableAmountConsistencyBrokenError,
+            "CANCELAMOUNTEXCEEDSCANCELLABLEAMOUNT" => {
                 Self::CancelAmountExceedsCancellableAmountError
             }
-            "SumOfPartsExceedsCancelAmountError" => Self::SumOfPartsExceedsCancelAmountError,
-            "CancelTaxFreeAmountExceedsCancellableTaxFreeAmountError" => {
+            "SUMOFPARTSEXCEEDSCANCELAMOUNT" => Self::SumOfPartsExceedsCancelAmountError,
+            "CANCELTAXFREEAMOUNTEXCEEDSCANCELLABLETAXFREEAMOUNT" => {
                 Self::CancelTaxFreeAmountExceedsCancellableTaxFreeAmountError
             }
-            "CancelTaxAmountExceedsCancellableTaxAmountError" => {
+            "CANCELTAXAMOUNTEXCEEDSCANCELLABLETAXAMOUNT" => {
                 Self::CancelTaxAmountExceedsCancellableTaxAmountError
             }
-            "MaxCancelCountReachedError" => Self::MaxCancelCountReachedError,
-            "NegativePromotionAdjustedCancelAmountError" => {
+            "MAXCANCELCOUNTREACHED" => Self::MaxCancelCountReachedError,
+            "NEGATIVEPROMOTIONADJUSTEDCANCELAMOUNT" => {
                 Self::NegativePromotionAdjustedCancelAmountError
             }
-            "PromotionDiscountRetainOptionShouldNotBeChangedError" => {
+            "PROMOTIONDISCOUNTRETAINOPTIONSHOULDNOTBECHANGED" => {
                 Self::PromotionDiscountRetainOptionShouldNotBeChangedError
             }
             _ => return None,

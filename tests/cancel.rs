@@ -293,3 +293,73 @@ async fn falls_back_to_status_when_body_is_not_typed() {
         PortOneError::Unclassified { status: 409, .. }
     ));
 }
+
+/// 실제 REST API 형태(SCREAMING_SNAKE `type`)의 본문.
+#[tokio::test]
+async fn screaming_snake_types_are_classified() {
+    let cases = [
+        (
+            "404 Not Found",
+            r#"{"type":"PAYMENT_NOT_FOUND","message":"m"}"#,
+        ),
+        (
+            "401 Unauthorized",
+            r#"{"type":"UNAUTHORIZED","message":"m"}"#,
+        ),
+        ("403 Forbidden", r#"{"type":"FORBIDDEN","message":"m"}"#),
+        (
+            "400 Bad Request",
+            r#"{"type":"INVALID_REQUEST","message":"m"}"#,
+        ),
+    ];
+    for (status, body) in cases {
+        let (r, _) = cancel_with(status, body, None).await;
+        assert!(!matches!(
+            port_one_error(r),
+            PortOneError::Unclassified { .. } | PortOneError::UnknownError
+        ));
+    }
+}
+
+#[tokio::test]
+async fn pg_provider_error_in_api_spelling_keeps_pg_code_and_message() {
+    let body = r#"{"type":"PG_PROVIDER","message":"PG사에서 오류가 발생했습니다.","pgCode":"500626","pgMessage":"기 취소 거래"}"#;
+    let (r, _) = cancel_with("502 Bad Gateway", body, None).await;
+    let err = r.unwrap_err();
+    assert!(err.is_already_cancelled());
+    match err {
+        Error::PortOneError(PortOneError::PgProviderError { code, message }) => {
+            assert_eq!(code.as_deref(), Some("500626"));
+            assert_eq!(message.as_deref(), Some("기 취소 거래"));
+        }
+        e => panic!("{e:?}"),
+    }
+}
+
+#[tokio::test]
+async fn already_cancelled_in_both_spellings() {
+    for ty in ["PAYMENT_ALREADY_CANCELLED", "PaymentAlreadyCancelledError"] {
+        let body = format!(r#"{{"type":"{ty}","message":"이미 취소된 결제입니다."}}"#);
+        let (r, _) = cancel_with("409 Conflict", &body, None).await;
+        let err = r.unwrap_err();
+        assert!(matches!(
+            err,
+            Error::Cancel(CancelError::PaymentAlreadyCancelledError)
+        ));
+        assert!(err.is_already_cancelled());
+    }
+}
+
+#[tokio::test]
+async fn other_pg_errors_are_not_already_cancelled() {
+    let body = r#"{"type":"PG_PROVIDER","message":"m","pgCode":"E1","pgMessage":"denied"}"#;
+    let (r, _) = cancel_with("502 Bad Gateway", body, None).await;
+    assert!(!r.unwrap_err().is_already_cancelled());
+
+    let pg_by_message = PortOneError::PgProviderError {
+        code: None,
+        message: Some("기 취소 거래".into()),
+    };
+    assert!(pg_by_message.is_pg_already_cancelled());
+    assert!(!PortOneError::UnknownError.is_pg_already_cancelled());
+}

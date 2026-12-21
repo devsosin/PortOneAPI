@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use crate::errors::{Error, PortOneError};
+use crate::errors::{Error, PortOneError, type_key};
 
 /// Rejections that only the B2B endpoints (tax invoice, counterparty) return.
 ///
@@ -141,85 +141,72 @@ pub enum B2bError {
 impl B2bError {
     /// Maps the `type` of an error response; `None` for types the B2B endpoints do not define.
     pub fn from_type(kind: &str) -> Option<Self> {
-        Some(match kind {
-            "B2bNotEnabledError" => Self::B2bNotEnabledError,
-            "B2bExternalServiceError" => Self::B2bExternalServiceError,
-            "B2bSupplierNotFoundError" => Self::B2bSupplierNotFoundError,
-            "B2bRecipientNotFoundError" => Self::B2bRecipientNotFoundError,
-            "B2bCounterpartyNotFoundError" => Self::B2bCounterpartyNotFoundError,
-            "B2bOriginalTaxInvoiceNotFoundError" => Self::B2bOriginalTaxInvoiceNotFoundError,
-            "B2bTaxInvoiceNotFoundError" => Self::B2bTaxInvoiceNotFoundError,
-            "B2bBulkTaxInvoiceNotFoundError" => Self::B2bBulkTaxInvoiceNotFoundError,
-            "B2bTaxInvoiceAttachmentNotFoundError" => Self::B2bTaxInvoiceAttachmentNotFoundError,
-            "B2bFileNotFoundError" => Self::B2bFileNotFoundError,
-            "B2bCertificateUnregisteredError" => Self::B2bCertificateUnregisteredError,
-            "B2bCounterpartyVerificationNotFoundError" => {
-                Self::B2bCounterpartyVerificationNotFoundError
-            }
-            "B2bIdAlreadyExistsError" => Self::B2bIdAlreadyExistsError,
-            "B2bTaxInvoiceSupplierDocumentKeyAlreadyUsedError" => {
+        // Arms are `type_key` forms: the API sends `PAYMENT_NOT_FOUND`, the docs name it `PaymentNotFoundError`.
+        Some(match type_key(kind).as_str() {
+            "B2BNOTENABLED" => Self::B2bNotEnabledError,
+            "B2BEXTERNALSERVICE" => Self::B2bExternalServiceError,
+            "B2BSUPPLIERNOTFOUND" => Self::B2bSupplierNotFoundError,
+            "B2BRECIPIENTNOTFOUND" => Self::B2bRecipientNotFoundError,
+            "B2BCOUNTERPARTYNOTFOUND" => Self::B2bCounterpartyNotFoundError,
+            "B2BORIGINALTAXINVOICENOTFOUND" => Self::B2bOriginalTaxInvoiceNotFoundError,
+            "B2BTAXINVOICENOTFOUND" => Self::B2bTaxInvoiceNotFoundError,
+            "B2BBULKTAXINVOICENOTFOUND" => Self::B2bBulkTaxInvoiceNotFoundError,
+            "B2BTAXINVOICEATTACHMENTNOTFOUND" => Self::B2bTaxInvoiceAttachmentNotFoundError,
+            "B2BFILENOTFOUND" => Self::B2bFileNotFoundError,
+            "B2BCERTIFICATEUNREGISTERED" => Self::B2bCertificateUnregisteredError,
+            "B2BCOUNTERPARTYVERIFICATIONNOTFOUND" => Self::B2bCounterpartyVerificationNotFoundError,
+            "B2BIDALREADYEXISTS" => Self::B2bIdAlreadyExistsError,
+            "B2BTAXINVOICESUPPLIERDOCUMENTKEYALREADYUSED" => {
                 Self::B2bTaxInvoiceSupplierDocumentKeyAlreadyUsedError
             }
-            "B2bTaxInvoiceRecipientDocumentKeyAlreadyUsedError" => {
+            "B2BTAXINVOICERECIPIENTDOCUMENTKEYALREADYUSED" => {
                 Self::B2bTaxInvoiceRecipientDocumentKeyAlreadyUsedError
             }
-            "B2bTaxInvoiceNoSupplierDocumentKeyError" => {
-                Self::B2bTaxInvoiceNoSupplierDocumentKeyError
-            }
-            "B2bTaxInvoiceNoRecipientDocumentKeyError" => {
-                Self::B2bTaxInvoiceNoRecipientDocumentKeyError
-            }
-            "B2bDocumentKeyCannotBeChangedError" => Self::B2bDocumentKeyCannotBeChangedError,
-            "B2bModificationNotProvidedError" => Self::B2bModificationNotProvidedError,
-            "B2BCannotChangeTaxTypeError" => Self::B2BCannotChangeTaxTypeError,
-            "B2BTaxInvoiceStatusNotSendingCompletedError" => {
+            "B2BTAXINVOICENOSUPPLIERDOCUMENTKEY" => Self::B2bTaxInvoiceNoSupplierDocumentKeyError,
+            "B2BTAXINVOICENORECIPIENTDOCUMENTKEY" => Self::B2bTaxInvoiceNoRecipientDocumentKeyError,
+            "B2BDOCUMENTKEYCANNOTBECHANGED" => Self::B2bDocumentKeyCannotBeChangedError,
+            "B2BMODIFICATIONNOTPROVIDED" => Self::B2bModificationNotProvidedError,
+            "B2BCANNOTCHANGETAXTYPE" => Self::B2BCannotChangeTaxTypeError,
+            "B2BTAXINVOICESTATUSNOTSENDINGCOMPLETED" => {
                 Self::B2BTaxInvoiceStatusNotSendingCompletedError
             }
-            "B2bIssuanceTypeMismatchError" => Self::B2bIssuanceTypeMismatchError,
-            "B2bTaxInvoiceNotIssuedStatusError" => Self::B2bTaxInvoiceNotIssuedStatusError,
-            "B2bTaxInvoiceNotDraftedStatusError" => Self::B2bTaxInvoiceNotDraftedStatusError,
-            "B2bTaxInvoiceNotRequestedStatusError" => Self::B2bTaxInvoiceNotRequestedStatusError,
-            "B2bTaxInvoiceNonDeletableStatusError" => Self::B2bTaxInvoiceNonDeletableStatusError,
-            "B2bCounterpartyNtsNotConnectedError" => Self::B2bCounterpartyNtsNotConnectedError,
-            "B2bCounterpartyNtsConnectionFailedError" => {
-                Self::B2bCounterpartyNtsConnectionFailedError
-            }
-            "B2bCounterpartyBrnInvalidError" => Self::B2bCounterpartyBrnInvalidError,
-            "B2bCounterpartyBrnModificationNotAllowedError" => {
+            "B2BISSUANCETYPEMISMATCH" => Self::B2bIssuanceTypeMismatchError,
+            "B2BTAXINVOICENOTISSUEDSTATUS" => Self::B2bTaxInvoiceNotIssuedStatusError,
+            "B2BTAXINVOICENOTDRAFTEDSTATUS" => Self::B2bTaxInvoiceNotDraftedStatusError,
+            "B2BTAXINVOICENOTREQUESTEDSTATUS" => Self::B2bTaxInvoiceNotRequestedStatusError,
+            "B2BTAXINVOICENONDELETABLESTATUS" => Self::B2bTaxInvoiceNonDeletableStatusError,
+            "B2BCOUNTERPARTYNTSNOTCONNECTED" => Self::B2bCounterpartyNtsNotConnectedError,
+            "B2BCOUNTERPARTYNTSCONNECTIONFAILED" => Self::B2bCounterpartyNtsConnectionFailedError,
+            "B2BCOUNTERPARTYBRNINVALID" => Self::B2bCounterpartyBrnInvalidError,
+            "B2BCOUNTERPARTYBRNMODIFICATIONNOTALLOWED" => {
                 Self::B2bCounterpartyBrnModificationNotAllowedError
             }
-            "B2bCounterpartySelfOriginBrnMismatchError" => {
+            "B2BCOUNTERPARTYSELFORIGINBRNMISMATCH" => {
                 Self::B2bCounterpartySelfOriginBrnMismatchError
             }
-            "B2bCounterpartyTooManyAdditionalContactsError" => {
+            "B2BCOUNTERPARTYTOOMANYADDITIONALCONTACTS" => {
                 Self::B2bCounterpartyTooManyAdditionalContactsError
             }
-            "B2bCounterpartyMissingRequiredFieldsError" => {
+            "B2BCOUNTERPARTYMISSINGREQUIREDFIELDS" => {
                 Self::B2bCounterpartyMissingRequiredFieldsError
             }
-            "B2bCounterpartyVerificationBrnMismatchError" => {
+            "B2BCOUNTERPARTYVERIFICATIONBRNMISMATCH" => {
                 Self::B2bCounterpartyVerificationBrnMismatchError
             }
-            "B2bCounterpartyVerificationTypeMismatchError" => {
+            "B2BCOUNTERPARTYVERIFICATIONTYPEMISMATCH" => {
                 Self::B2bCounterpartyVerificationTypeMismatchError
             }
-            "B2bCounterpartyVerificationInvalidError" => {
-                Self::B2bCounterpartyVerificationInvalidError
-            }
-            "B2bCounterpartyPartnerNotConnectableError" => {
+            "B2BCOUNTERPARTYVERIFICATIONINVALID" => Self::B2bCounterpartyVerificationInvalidError,
+            "B2BCOUNTERPARTYPARTNERNOTCONNECTABLE" => {
                 Self::B2bCounterpartyPartnerNotConnectableError
             }
-            "B2bCounterpartyPartnerNotDeletableError" => {
-                Self::B2bCounterpartyPartnerNotDeletableError
-            }
-            "B2bCounterpartyPartnerNotUpdatableError" => {
-                Self::B2bCounterpartyPartnerNotUpdatableError
-            }
-            "B2bCounterpartyOngoingTaxInvoiceExistsError" => {
+            "B2BCOUNTERPARTYPARTNERNOTDELETABLE" => Self::B2bCounterpartyPartnerNotDeletableError,
+            "B2BCOUNTERPARTYPARTNERNOTUPDATABLE" => Self::B2bCounterpartyPartnerNotUpdatableError,
+            "B2BCOUNTERPARTYONGOINGTAXINVOICEEXISTS" => {
                 Self::B2bCounterpartyOngoingTaxInvoiceExistsError
             }
-            "B2bCounterpartyIdAlreadyExistsError" => Self::B2bCounterpartyIdAlreadyExistsError,
-            "B2bCounterpartyIdAlreadyExistsByPartnerError" => {
+            "B2BCOUNTERPARTYIDALREADYEXISTS" => Self::B2bCounterpartyIdAlreadyExistsError,
+            "B2BCOUNTERPARTYIDALREADYEXISTSBYPARTNER" => {
                 Self::B2bCounterpartyIdAlreadyExistsByPartnerError
             }
             _ => return None,

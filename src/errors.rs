@@ -13,6 +13,13 @@ use crate::features::{
     webhook::WebhookError,
 };
 
+/// PG provider codes that mean "already cancelled at the PG" (KG Inicis `500626`, "기 취소 거래").
+/// PG codes are not standardized across PGs: add one per confirmed case, never guess.
+pub const PG_ALREADY_CANCELLED_CODES: &[&str] = &["500626"];
+
+/// PG provider messages (substring match) that mean "already cancelled at the PG".
+pub const PG_ALREADY_CANCELLED_MESSAGES: &[&str] = &["기 취소 거래"];
+
 /// Result alias used by every request method.
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -53,6 +60,18 @@ pub enum Error {
 
     #[error("Internal error: {0}")]
     InternalError(String),
+}
+
+impl Error {
+    /// `true` when the payment is already cancelled: `PAYMENT_ALREADY_CANCELLED`, or a PG provider
+    /// error that means so (see [`PortOneError::is_pg_already_cancelled`]).
+    pub fn is_already_cancelled(&self) -> bool {
+        match self {
+            Self::Cancel(CancelError::PaymentAlreadyCancelledError) => true,
+            Self::PortOneError(e) => e.is_pg_already_cancelled(),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Error, Debug)]
@@ -96,6 +115,19 @@ pub enum PortOneError {
 }
 
 impl PortOneError {
+    /// `true` when a PG provider error says the transaction was already cancelled at the PG
+    /// (see [`PG_ALREADY_CANCELLED_CODES`] / [`PG_ALREADY_CANCELLED_MESSAGES`]).
+    pub fn is_pg_already_cancelled(&self) -> bool {
+        let Self::PgProviderError { code, message } = self else {
+            return false;
+        };
+        code.as_deref()
+            .is_some_and(|c| PG_ALREADY_CANCELLED_CODES.contains(&c.trim()))
+            || message
+                .as_deref()
+                .is_some_and(|m| PG_ALREADY_CANCELLED_MESSAGES.iter().any(|p| m.contains(p)))
+    }
+
     /// 상태 코드와 오류 응답 본문(`{"type": ...}`)으로 오류를 구분한다.
     /// 본문이 없으면 상태 코드만으로 매핑하고, 공통이 아닌 `type` 은 [`Self::Unclassified`] 로 둔다.
     pub fn from_response(code: StatusCode, body: &str) -> Self {
@@ -104,13 +136,13 @@ impl PortOneError {
         };
 
         match parsed.r#type {
-            Some(kind) => match kind.as_str() {
-                "InvalidRequestError" => Self::InvalidRequestError,
-                "UnauthorizedError" => Self::UnauthorizedError,
-                "ForbiddenError" => Self::ForbiddenError,
-                "PaymentNotFoundError" => Self::PaymentNotFoundError,
-                "IDEMPOTENCY_OUTSTANDING_REQUEST" => Self::IdempotencyOutstandingRequestError,
-                "PgProviderError" => Self::PgProviderError {
+            Some(kind) => match type_key(&kind).as_str() {
+                "INVALIDREQUEST" => Self::InvalidRequestError,
+                "UNAUTHORIZED" => Self::UnauthorizedError,
+                "FORBIDDEN" => Self::ForbiddenError,
+                "PAYMENTNOTFOUND" => Self::PaymentNotFoundError,
+                "IDEMPOTENCYOUTSTANDINGREQUEST" => Self::IdempotencyOutstandingRequestError,
+                "PGPROVIDER" => Self::PgProviderError {
                     code: parsed.pg_code,
                     message: parsed.pg_message,
                 },
@@ -138,6 +170,20 @@ impl From<StatusCode> for PortOneError {
             _ => Self::UnknownError,
         }
     }
+}
+
+/// Comparison key of an error `type`: letters and digits, upper case, without a trailing `ERROR`.
+///
+/// The REST API sends `PG_PROVIDER` / `PAYMENT_ALREADY_CANCELLED` while the docs and the
+/// console GraphQL name them `PgProviderError` / `PaymentAlreadyCancelledError`; both give the
+/// same key (`PGPROVIDER`, `PAYMENTALREADYCANCELLED`).
+pub(crate) fn type_key(kind: &str) -> String {
+    let key: String = kind
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    key.strip_suffix("ERROR").map(str::to_owned).unwrap_or(key)
 }
 
 #[derive(Debug, Deserialize)]

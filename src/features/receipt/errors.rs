@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use crate::errors::{Error, PortOneError};
+use crate::errors::{Error, PortOneError, type_key};
 
 /// Rejections that only the cash receipt endpoints return.
 ///
@@ -17,8 +17,9 @@ pub enum ReceiptError {
 impl ReceiptError {
     /// Maps the `type` of an error response; `None` for types the receipt endpoints do not define.
     pub fn from_type(kind: &str) -> Option<Self> {
-        Some(match kind {
-            "CashReceiptAlreadyIssuedError" => Self::CashReceiptAlreadyIssuedError,
+        // Arms are `type_key` forms: the API sends `PAYMENT_NOT_FOUND`, the docs name it `PaymentNotFoundError`.
+        Some(match type_key(kind).as_str() {
+            "CASHRECEIPTALREADYISSUED" => Self::CashReceiptAlreadyIssuedError,
             _ => return None,
         })
     }
