@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1 (unreleased)
+
+Compared with 0.3.0.
+
+### Fixed
+- Error `type` matching now accepts the real REST spelling (`PG_PROVIDER`, `PAYMENT_NOT_FOUND`, `PAYMENT_ALREADY_CANCELLED`, `B2B_COUNTERPARTY_NOT_FOUND`, …) as well as the documented one (`PgProviderError`, …) for every mapped type (shared, cancel, receipt, payment, B2B). Before, PG errors became `Unclassified` and lost `pgCode` / `pgMessage`, and `PaymentAlreadyCancelled` was never recognised.
+
+### Added
+- `Error::is_already_cancelled()`: true for `PAYMENT_ALREADY_CANCELLED` and for a PG provider error meaning "already cancelled at the PG" (KG Inicis `500626` / "기 취소 거래"; lists `errors::PG_ALREADY_CANCELLED_CODES` / `PG_ALREADY_CANCELLED_MESSAGES`), plus `PortOneError::is_pg_already_cancelled()`.
+
 ## 0.3.0 (unreleased)
 
 Compared with 0.2.0.
